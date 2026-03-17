@@ -1,0 +1,290 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  SAR_OFFICER
+  ADMIN
+}
+
+enum SosStatus {
+  ACTIVE
+  RESPONDED
+  RESOLVED
+  CANCELLED
+}
+
+enum TrackingStatus {
+  ACTIVE
+  STOPPED
+  LOST_SIGNAL
+}
+
+enum SmsStatus {
+  PENDING
+  SENT
+  DELIVERED
+  FAILED
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWING
+  IN_PROGRESS
+  RESOLVED
+  REJECTED
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  passwordHash  String?   @map("password_hash")
+  fullName      String    @map("full_name")
+  phone         String?
+  googleId      String?   @unique @map("google_id")
+  avatarUrl     String?   @map("avatar_url")
+  fcmToken      String?   @map("fcm_token")
+  role          UserRole  @default(USER)
+  isActive      Boolean   @default(true) @map("is_active")
+  lastLatitude  Float?    @map("last_latitude")
+  lastLongitude Float?    @map("last_longitude")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  refreshTokens     RefreshToken[]
+  locationHistory   LocationHistory[]
+  trackingSessions  TrackingSession[]
+  sosAlerts         SosAlert[]
+  emergencyContacts EmergencyContact[]
+  notifications     Notification[]
+  reports           Report[]
+
+  respondedSosAlerts SosAlert[] @relation("SosResponder")
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model LocationHistory {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  latitude       Float
+  longitude      Float
+  altitude       Float?
+  accuracy       Float?
+  speed          Float?
+  heading        Float?
+  batteryLevel   Int?     @map("battery_level")
+  connectionType String?  @map("connection_type")
+  sessionId      String?  @map("session_id")
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session TrackingSession?  @relation(fields: [sessionId], references: [id])
+
+  @@index([userId, recordedAt])
+  @@index([sessionId])
+  @@map("location_history")
+}
+
+model TrackingSession {
+  id              String         @id @default(uuid())
+  userId          String         @map("user_id")
+  status          TrackingStatus @default(ACTIVE)
+  lastLatitude    Float?         @map("last_latitude")
+  lastLongitude   Float?         @map("last_longitude")
+  intervalSeconds Int            @default(600) @map("interval_seconds")
+  description     String?
+  startedAt       DateTime       @default(now()) @map("started_at")
+  endedAt         DateTime?      @map("ended_at")
+  lastSignalAt    DateTime?      @map("last_signal_at")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  locationHistory LocationHistory[]
+
+  @@index([userId, status])
+  @@map("tracking_sessions")
+}
+
+model SosAlert {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  latitude        Float
+  longitude       Float
+  altitude        Float?
+  accuracy        Float?
+  batteryLevel    Int?      @map("battery_level")
+  connectionType  String?   @map("connection_type")
+  status          SosStatus @default(ACTIVE)
+  deliveryMethod  String    @default("API") @map("delivery_method")
+  message         String?
+  respondedBy     String?   @map("responded_by")
+  responseTimeMs  Int?      @map("response_time_ms")
+  resolvedAt      DateTime? @map("resolved_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  responder User?     @relation("SosResponder", fields: [respondedBy], references: [id])
+  smsLogs   SmsLog[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@map("sos_alerts")
+}
+
+model SmsLog {
+  id               String    @id @default(uuid())
+  sosAlertId       String?   @map("sos_alert_id")
+  phoneTo          String    @map("phone_to")
+  message          String
+  status           SmsStatus @default(PENDING)
+  provider         String    @default("ZENZIVA")
+  providerResponse String?   @map("provider_response")
+  sentAt           DateTime? @map("sent_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  sosAlert SosAlert? @relation(fields: [sosAlertId], references: [id])
+
+  @@index([sosAlertId])
+  @@map("sms_logs")
+}
+
+model EmergencyContact {
+  id              String  @id @default(uuid())
+  userId          String? @map("user_id")
+  name            String
+  phone           String
+  type            String  @default("PERSONAL")
+  relationship    String?
+  isSystemDefault Boolean @default(false) @map("is_system_default")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("emergency_contacts")
+}
+
+model WeatherCache {
+  id        String   @id @default(uuid())
+  latitude  Float
+  longitude Float
+  data      Json
+  type      String   @default("current")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([latitude, longitude, type])
+  @@map("weather_cache")
+}
+
+model NewsArticle {
+  id          String   @id @default(uuid())
+  title       String
+  description String?
+  content     String?
+  sourceName  String?  @map("source_name")
+  sourceUrl   String?  @map("source_url")
+  imageUrl    String?  @map("image_url")
+  category    String   @default("general")
+  publishedAt DateTime @map("published_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([publishedAt])
+  @@index([category])
+  @@map("news_articles")
+}
+
+model EducationContent {
+  id                 String  @id @default(uuid())
+  title              String
+  content            String
+  summary            String?
+  category           String
+  imageUrl           String? @map("image_url")
+  isOfflineAvailable Boolean @default(true) @map("is_offline_available")
+  orderIndex         Int     @default(0) @map("order_index")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@index([category])
+  @@map("education_content")
+}
+
+model EvacuationPoint {
+  id          String  @id @default(uuid())
+  name        String
+  latitude    Float
+  longitude   Float
+  type        String
+  address     String?
+  capacity    Int?
+  description String?
+  phone       String?
+  isActive    Boolean @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([latitude, longitude])
+  @@map("evacuation_points")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  title     String
+  body      String
+  type      String   @default("GENERAL")
+  data      Json?
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model Report {
+  id          String       @id @default(uuid())
+  userId      String       @map("user_id")
+  title       String
+  description String
+  category    String
+  latitude    Float?
+  longitude   Float?
+  status      ReportStatus @default(PENDING)
+  images      Json?
+  adminNotes  String?      @map("admin_notes")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@map("reports")
+}
